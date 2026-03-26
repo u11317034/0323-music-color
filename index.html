@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>音樂顏色控制器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .note-particle {
+            position: absolute;
+            pointer-events: none;
+            animation: floatUp 5s linear forwards;
+            font-size: 24px;
+        }
+        @keyframes floatUp {
+            0% { transform: translateY(0) translateX(0) rotate(0deg); opacity: 1; }
+            100% { transform: translateY(-500px) translateX(100px) rotate(360deg); opacity: 0; }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-slate-950 p-6 text-slate-100">
+    <div class="mx-auto max-w-4xl">
+        <h1 class="mb-2 text-2xl font-bold text-cyan-400">色彩音樂感應器</h1>
+        
+        <div class="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4 text-xs">
+            <div class="rounded-lg border border-red-500/50 bg-red-500/10 p-2">
+                <b class="text-red-400">🔴 紅色</b><br>音樂 播放/暫停
+            </div>
+            <div class="rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-2">
+                <b class="text-yellow-400">🟡 黃色</b><br>音量 +5% (停留1秒)
+            </div>
+            <div class="rounded-lg border border-blue-500/50 bg-blue-500/10 p-2">
+                <b class="text-blue-400">🔵 藍色</b><br>音量 -5% (停留1秒)
+            </div>
+            <div class="rounded-lg border border-green-500/50 bg-green-500/10 p-2">
+                <b class="text-green-400">🟢 綠色</b><br>召喚 音符貼紙 (5秒)
+            </div>
+        </div>
+
+        <div class="flex flex-col items-center gap-6">
+            <button id="start" class="w-full rounded-xl bg-cyan-600 px-6 py-3 font-semibold hover:bg-cyan-500 transition">
+                點擊啟動攝影機與音樂
+            </button>
+
+            <div id="video-container" class="relative inline-block overflow-hidden rounded-2xl border-4 border-slate-800 bg-black">
+                <video id="video" class="hidden" playsinline muted></video>
+                <canvas id="canvas" class="cursor-crosshair"></canvas>
+                <div id="notes-layer" class="absolute inset-0 overflow-hidden pointer-events-none"></div>
+            </div>
+
+            <div class="w-full space-y-2 font-mono">
+                <div class="flex justify-between text-sm">
+                    <span>當前狀態: <span id="status-text" class="text-cyan-400">等待啟動...</span></span>
+                    <span>當前音量: <span id="volume-text" class="text-yellow-400">50%</span></span>
+                </div>
+                <div class="h-2 w-full rounded-full bg-slate-800">
+                    <div id="volume-bar" class="h-full rounded-full bg-cyan-500 transition-all" style="width: 50%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <audio id="music" src="music.mp3" loop></audio>
+
+    <script>
+        const video = document.getElementById("video");
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const music = document.getElementById("music");
+        const notesLayer = document.getElementById("notes-layer");
+        
+        // UI 元素
+        const statusText = document.getElementById("status-text");
+        const volumeText = document.getElementById("volume-text");
+        const volumeBar = document.getElementById("volume-bar");
+
+        // 追蹤參數
+        let roi = { x: 0, y: 0, size: 80, active: false };
+        let lastColor = "";
+        let colorHoldStartTime = 0;
+        let isRedLatched = false; // 防止紅色連續觸發開關
+        music.volume = 0.5;
+
+        // 初始化攝影機
+        document.getElementById("start").addEventListener("click", async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+                video.srcObject = stream;
+                await video.play();
+                
+                // 畫布尺寸對齊
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                
+                // 預設 ROI 位置
+                roi.x = canvas.width / 2 - roi.size / 2;
+                roi.y = canvas.height / 2 - roi.size / 2;
+                roi.active = true;
+
+                // 播放音樂
+                music.play();
+                document.getElementById("start").classList.add("hidden");
+                loop();
+            } catch (err) {
+                alert("無法開啟攝影機或讀取音樂檔。請確認檔案是否存在並提供權限。");
+            }
+        });
+
+        // 點擊移動方框
+        canvas.addEventListener("mousedown", (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            roi.x = (e.clientX - rect.left) * scaleX - roi.size / 2;
+            roi.y = (e.clientY - rect.top) * scaleY - roi.size / 2;
+        });
+
+        function loop() {
+            if (video.videoWidth) {
+                // 1. 繪製視訊
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+                // 2. 繪製 ROI 方框
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 4;
+                ctx.strokeRect(roi.x, roi.y, roi.size, roi.size);
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = "black";
+                ctx.strokeRect(roi.x, roi.y, roi.size, roi.size);
+                ctx.setLineDash([]);
+
+                // 3. 取得區域色彩數據
+                const imgData = ctx.getImageData(roi.x, roi.y, roi.size, roi.size);
+                const data = imgData.data;
+                let r = 0, g = 0, b = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                    r += data[i]; g += data[i+1]; b += data[i+2];
+                }
+                const count = data.length / 4;
+                const avgR = r / count;
+                const avgG = g / count;
+                const avgB = b / count;
+
+                // 4. 辨識顏色類別
+                let currentColor = "none";
+                const threshold = 1.2; // 顯著比例
+                
+                // 黃色判斷 (R, G 都高，B 低)
+                if (avgR > 100 && avgG > 100 && (avgR + avgG) / 2 > avgB * 1.5) {
+                    currentColor = "yellow";
+                } else if (avgR > avgG * threshold && avgR > avgB * threshold) {
+                    currentColor = "red";
+                } else if (avgG > avgR * threshold && avgG > avgB * threshold) {
+                    currentColor = "green";
+                } else if (avgB > avgR * threshold && avgB > avgG * threshold) {
+                    currentColor = "blue";
+                }
+
+                handleLogic(currentColor);
+            }
+            requestAnimationFrame(loop);
+        }
+
+        function handleLogic(color) {
+            const now = Date.now();
+            
+            if (color !== lastColor) {
+                colorHoldStartTime = now;
+                lastColor = color;
+                isRedLatched = false; // 切換顏色後重置紅色的開關鎖
+            }
+
+            const holdTime = now - colorHoldStartTime;
+
+            switch (color) {
+                case "red":
+                    statusText.textContent = "🔴 偵測到紅色：切換播放狀態";
+                    if (!isRedLatched) {
+                        if (music.paused) music.play();
+                        else music.pause();
+                        isRedLatched = true; // 鎖定，直到離開紅色
+                    }
+                    break;
+
+                case "yellow":
+                    statusText.textContent = "🟡 偵測到黃色：音量增加中...";
+                    if (holdTime >= 1000) {
+                        updateVolume(0.05);
+                        colorHoldStartTime = now; // 重置計時器，每秒加一次
+                    }
+                    break;
+
+                case "blue":
+                    statusText.textContent = "🔵 偵測到藍色：音量減少中...";
+                    if (holdTime >= 1000) {
+                        updateVolume(-0.05);
+                        colorHoldStartTime = now;
+                    }
+                    break;
+
+                case "green":
+                    statusText.textContent = "🟢 偵測到綠色：啟動音符動畫";
+                    if (holdTime < 100) { // 只在剛進入綠色時觸發一次動畫
+                        spawnNotes();
+                    }
+                    break;
+
+                default:
+                    statusText.textContent = "正在掃描顏色...";
+            }
+        }
+
+        function updateVolume(change) {
+            let newVol = music.volume + change;
+            if (newVol > 1) newVol = 1;
+            if (newVol < 0) newVol = 0;
+            music.volume = newVol;
+            
+            // 更新 UI
+            const volPercent = Math.round(newVol * 100);
+            volumeText.textContent = `${volPercent}%`;
+            volumeBar.style.width = `${volPercent}%`;
+        }
+
+        function spawnNotes() {
+            // 持續 5 秒產生音符
+            const symbols = ["♫", "♪", "🎵", "🎶", "✨"];
+            const interval = setInterval(() => {
+                const note = document.createElement("div");
+                note.className = "note-particle";
+                note.textContent = symbols[Math.floor(Math.random() * symbols.length)];
+                note.style.left = Math.random() * 100 + "%";
+                note.style.top = "90%";
+                note.style.color = `hsl(${Math.random() * 360}, 70%, 70%)`;
+                notesLayer.appendChild(note);
+
+                setTimeout(() => note.remove(), 5000);
+            }, 300);
+
+            setTimeout(() => clearInterval(interval), 5000);
+        }
+    </script>
+</body>
+</html>
